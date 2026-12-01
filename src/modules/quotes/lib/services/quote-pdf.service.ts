@@ -18,6 +18,70 @@ const DOWNLOAD_TTL_SECONDS = 5 * 60
 // Lado mayor de cada foto en el PDF (suficiente para imprimir a 3 por fila).
 const GALLERY_MAX_PX = 900
 
+type SharpFn = typeof import("sharp")["default"]
+
+function detectPdfImageFormat(buffer: Buffer): "jpg" | "png" | null {
+  if (buffer.length >= 3 && buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff) {
+    return "jpg"
+  }
+  if (
+    buffer.length >= 8 &&
+    buffer[0] === 0x89 &&
+    buffer[1] === 0x50 &&
+    buffer[2] === 0x4e &&
+    buffer[3] === 0x47 &&
+    buffer[4] === 0x0d &&
+    buffer[5] === 0x0a &&
+    buffer[6] === 0x1a &&
+    buffer[7] === 0x0a
+  ) {
+    return "png"
+  }
+  return null
+}
+
+// sharp-wasm32 devuelve un Buffer respaldado por un SharedArrayBuffer de 16 MB; copiarlo evita
+// retener esa memoria o pasar vistas compartidas al generador de PDF.
+function toPlainBuffer(data: Buffer): Buffer {
+  return typeof SharedArrayBuffer !== "undefined" && data.buffer instanceof SharedArrayBuffer ? Buffer.from(data) : data
+}
+
+async function loadSharp(): Promise<SharpFn | null> {
+  try {
+    const { default: sharp } = await import("sharp")
+    return sharp
+  } catch (error) {
+    console.error("[quotes] No se pudo cargar sharp para el PDF:", error)
+    return null
+  }
+}
+
+// Convierte una foto del presupuesto a JPG reducido con sharp; si sharp no está disponible o falla,
+// incrusta el JPG o PNG original sin convertir.
+export async function prepareGalleryImage(
+  raw: Buffer,
+  sharpFn: SharpFn | null,
+  pathForLog?: string
+): Promise<{ data: Buffer; format: "jpg" | "png" } | null> {
+  if (sharpFn) {
+    try {
+      const processed = await sharpFn(raw)
+        .rotate()
+        .resize({ width: GALLERY_MAX_PX, height: GALLERY_MAX_PX, fit: "inside", withoutEnlargement: true })
+        // Las transparencias (PNG) quedan sobre el fondo del documento.
+        .flatten({ background: documentTheme.card })
+        .jpeg({ quality: 80 })
+        .toBuffer()
+      return { data: toPlainBuffer(processed), format: "jpg" }
+    } catch (error) {
+      console.error(`[quotes] sharp falló al procesar ${pathForLog ?? "imagen"} para el PDF:`, error)
+    }
+  }
+  const format = detectPdfImageFormat(raw)
+  if (format) return { data: raw, format }
+  return null
+}
+
 // Bytes de una imagen de R2 (encabezado). null si no hay, no se puede leer o no es PNG/JPG.
 async function loadImage(path: string | null, bucket: "public" | "private" = "public"): Promise<PdfImage> {
   const storage = getStorage()
@@ -26,10 +90,14 @@ async function loadImage(path: string | null, bucket: "public" | "private" = "pu
   if (!format) return null
   try {
     const url = await storage.createDownloadUrl({ bucket, path, expiresInSeconds: DOWNLOAD_TTL_SECONDS })
-    const response = await fetch(url)
-    if (!response.ok) return null
+    const response = await fetch(url, { cache: "no-store" })
+    if (!response.ok) {
+      console.error(`[quotes] No se pudo descargar imagen de encabezado ${path} (HTTP ${response.status})`)
+      return null
+    }
     return { data: Buffer.from(await response.arrayBuffer()), format }
-  } catch {
+  } catch (error) {
+    console.error(`[quotes] Error al cargar imagen de encabezado ${path}:`, error)
     return null
   }
 }
@@ -44,26 +112,26 @@ async function loadBrandLogo(): Promise<PdfImage> {
 }
 
 // Fotos del presupuesto para el PDF: el PDF solo acepta JPG o PNG y una foto del celular pesa varios MB,
-// así que cada una se convierte a JPG y se achica (sharp). Las que no se pueden leer se omiten.
+// así que cada una se convierte a JPG y se achica (sharp), o cae al JPG/PNG original si sharp falla.
 async function loadGallery(images: QuoteDetail["images"]): Promise<PdfGalleryImage[]> {
   const storage = getStorage()
   if (!storage || images.length === 0) return []
-  const { default: sharp } = await import("sharp")
+  const sharpFn = await loadSharp()
   const loaded = await Promise.all(
     images.map(async (image) => {
       try {
         const url = await storage.createDownloadUrl({ bucket: image.bucket, path: image.path, expiresInSeconds: DOWNLOAD_TTL_SECONDS })
-        const response = await fetch(url)
-        if (!response.ok) return null
-        const data = await sharp(Buffer.from(await response.arrayBuffer()))
-          .rotate()
-          .resize({ width: GALLERY_MAX_PX, height: GALLERY_MAX_PX, fit: "inside", withoutEnlargement: true })
-          // Las transparencias (PNG) quedan sobre el fondo del documento.
-          .flatten({ background: documentTheme.card })
-          .jpeg({ quality: 80 })
-          .toBuffer()
-        return { label: image.label, data }
-      } catch {
+        const response = await fetch(url, { cache: "no-store" })
+        if (!response.ok) {
+          console.error(`[quotes] No se pudo descargar imagen ${image.path} para el PDF (HTTP ${response.status})`)
+          return null
+        }
+        const raw = Buffer.from(await response.arrayBuffer())
+        const prepared = await prepareGalleryImage(raw, sharpFn, image.path)
+        if (!prepared) return null
+        return { label: image.label, data: prepared.data, format: prepared.format }
+      } catch (error) {
+        console.error(`[quotes] Error al cargar imagen ${image.path} para el PDF:`, error)
         return null
       }
     })
@@ -113,7 +181,7 @@ export async function getQuotePdf(quote: QuoteDetail): Promise<Buffer> {
   if (quote.pdfPath && storage) {
     try {
       const url = await storage.createDownloadUrl({ bucket: "private", path: quote.pdfPath, expiresInSeconds: DOWNLOAD_TTL_SECONDS })
-      const response = await fetch(url)
+      const response = await fetch(url, { cache: "no-store" })
       if (response.ok) return Buffer.from(await response.arrayBuffer())
     } catch {
       // Si R2 falla, se genera de nuevo con los mismos datos (el presupuesto enviado no cambia).

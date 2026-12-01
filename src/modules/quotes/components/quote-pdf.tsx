@@ -14,8 +14,8 @@ import { groupQuoteItemsBySize, type QuoteDisplayRow } from "../lib/utils/group-
 // Colores del tema (document-theme.config), nunca fijos. Fuente estándar Helvetica.
 
 export type PdfImage = { data: Buffer; format: "png" | "jpg" } | null
-// Foto del presupuesto ya convertida a JPG, con su nombre.
-export type PdfGalleryImage = { label: string | null; data: Buffer }
+// Foto del presupuesto lista para el PDF (JPG convertido por sharp, o JPG/PNG directo si sharp falla).
+export type PdfGalleryImage = { label: string | null; data: Buffer; format?: "jpg" | "png" }
 
 const dmy = (iso: string) => {
   const [y, m, d] = iso.slice(0, 10).split("-")
@@ -314,7 +314,7 @@ const QuotePdf = ({ quote, business, image, gallery = [], draft }: QuotePdfProps
               {gallery.map((photo, index) => (
                 <View key={index} style={s.galleryCell} wrap={false}>
                   {/* eslint-disable-next-line jsx-a11y/alt-text -- Image de react-pdf no tiene alt */}
-                  <Image src={{ data: photo.data, format: "jpg" }} style={s.galleryImage} />
+                  <Image src={{ data: photo.data, format: photo.format ?? "jpg" }} style={s.galleryImage} />
                   {photo.label && <Text style={s.galleryLabel}>{photo.label}</Text>}
                 </View>
               ))}
