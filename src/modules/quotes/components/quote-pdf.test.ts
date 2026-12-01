@@ -112,14 +112,15 @@ describe("PDF del presupuesto", () => {
     expect(pdf.length).toBeGreaterThan(2000)
   })
 
-  it("lleva las imágenes (convertidas a JPG) con su nombre después de los artículos", async () => {
-    // Una foto WEBP como las del catálogo: sharp la pasa a JPG, igual que al generar el PDF real.
+  it("lleva las imágenes (JPG o PNG) con su nombre después de los artículos", async () => {
+    // Una foto WEBP como las del catálogo: sharp la pasa a JPG, y también admite PNG directo como respaldo.
     const webp = await sharp({ create: { width: 1600, height: 1200, channels: 3, background: { r: 150, g: 13, b: 19 } } }).webp().toBuffer()
     const jpg = await sharp(webp).resize({ width: 900, height: 900, fit: "inside" }).jpeg({ quality: 80 }).toBuffer()
+    const png = await sharp({ create: { width: 200, height: 200, channels: 4, background: { r: 150, g: 13, b: 19, alpha: 1 } } }).png().toBuffer()
     const without = await render(quote(), false)
     const withImages = await render(quote(), false, [
-      { label: "Filipina manga corta · Vinotinto", data: jpg },
-      { label: null, data: jpg },
+      { label: "Filipina manga corta · Vinotinto", data: jpg, format: "jpg" },
+      { label: null, data: png, format: "png" },
     ])
     expect(withImages.subarray(0, 5).toString()).toBe("%PDF-")
     expect(withImages.length).toBeGreaterThan(without.length)
