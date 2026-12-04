@@ -108,18 +108,19 @@ const DISCOUNT_OPTIONS = [
 function linesFromQuote(quote: QuoteDetail): QuoteLine[] {
   return quote.items
     .filter((i) => !i.parentId)
-    .map((item) => ({
-      key: item.id,
-      variantId: item.variantId,
-      quantity: item.quantity,
-      discountPercent: item.discountPercent ? String(item.discountPercent) : "",
-      ...(item.kind === "combo" && {
-        components: quote.items
-          .filter((c) => c.parentId === item.id)
-          .map((c) => ({ variantId: c.variantId, quantity: c.quantity, source: "made_to_order" as const, customizations: c.customizations.map(fromSaved) })),
-      }),
-      customizations: item.customizations.map(fromSaved),
-    }))
+    .map((item) => {
+      const children = item.kind === "combo" ? quote.items.filter((c) => c.parentId === item.id) : []
+      return {
+        key: item.id,
+        variantId: item.variantId,
+        quantity: item.quantity,
+        discountPercent: item.discountPercent ? String(item.discountPercent) : "",
+        ...(children.length > 0 && {
+          components: children.map((c) => ({ variantId: c.variantId, quantity: c.quantity, source: "made_to_order" as const, customizations: c.customizations.map(fromSaved) })),
+        }),
+        customizations: item.customizations.map(fromSaved),
+      }
+    })
 }
 
 const SwitchRow = ({ label, description, checked, onChange }: { label: string; description?: string; checked: boolean; onChange: (v: boolean) => void }) => {
@@ -190,7 +191,12 @@ const QuoteForm = ({
     contactPerson: (!quote?.customerId && quote?.customer.contactPerson) || "",
   })
   const [lines, setLines] = useState<QuoteLine[]>(quote ? linesFromQuote(quote) : [])
-  const [comboToPick, setComboToPick] = useState<SellableVariant | null>(null)
+  const [comboDialog, setComboDialog] = useState<{
+    combo: SellableVariant
+    lineKey?: string
+    initialQuantity?: number
+    startDetailed?: boolean
+  } | null>(null)
   const [customizing, setCustomizing] = useState<string | null>(null)
   const [currencies, setCurrencies] = useState<QuoteCurrencies>(quote?.currencies ?? settings.defaultCurrencies)
   const [usdListId, setUsdListId] = useState(quote?.usdPriceList?.id ?? settings.defaultUsdPriceMethodId ?? NONE)
@@ -233,12 +239,15 @@ const QuoteForm = ({
   const vesList = vesLists.find((l) => l.id === vesListId)
 
   // ---- Totales (vista previa; la base decide) ----
+  const comboPieces = (variant: SellableVariant | undefined) =>
+    variant?.components ? variant.components.reduce((s, slot) => s + slot.quantity, 0) : 1
   const allCustomizations = lines.flatMap(lineCustomizations)
   const custom = customizationTotal(allCustomizations, (id) => typeById.get(id)?.unitPriceUsd ?? 0, customizationTiers)
   // Un combo lleva además una línea por cada pieza con recargo (talla o color), con su mismo descuento.
   const mathLines = (listId: string | undefined) =>
     lines.flatMap((line) => {
       const discountPercent = parseAmount(line.discountPercent) ?? 0
+      const variant = variantById.get(line.variantId)
       const extras = (line.components ?? []).flatMap((c) => {
         const extra = variantById.get(c.variantId)?.extraUsd ?? 0
         return extra > 0 ? [{ quantity: c.quantity, discountPercent, price: listId ? extra : undefined, pieces: 0 }] : []
@@ -247,8 +256,11 @@ const QuoteForm = ({
         {
           quantity: line.quantity,
           discountPercent,
-          price: listId ? variantById.get(line.variantId)?.pricesUsd[listId] : undefined,
-          pieces: line.components ? line.components.reduce((s, c) => s + c.quantity, 0) : line.quantity,
+          price: listId ? variant?.pricesUsd[listId] : undefined,
+          pieces:
+            line.components && line.components.length > 0
+              ? line.components.reduce((s, c) => s + c.quantity, 0)
+              : line.quantity * comboPieces(variant),
         },
         ...extras,
       ]
@@ -293,6 +305,19 @@ const QuoteForm = ({
     return null
   })()
 
+  const customOverLimit = (() => {
+    for (const line of lines) {
+      if (line.components && line.components.length > 0) continue
+      const variant = variantById.get(line.variantId)
+      const maxPieces = line.quantity * comboPieces(variant)
+      const over = line.customizations.find((c) => c.quantity > maxPieces)
+      if (over) {
+        return `"${variant?.productName ?? "Producto"}": "${typeById.get(over.typeId)?.name ?? "personalización"}" supera las ${maxPieces} piezas de la línea.`
+      }
+    }
+    return null
+  })()
+
   // Lo que impide seguir, por paso (en el último se revisan todos antes de guardar).
   const stepBlockers = [
     [
@@ -306,6 +331,7 @@ const QuoteForm = ({
       exclusiveLine && `"${variantById.get(exclusiveLine.variantId)?.productName}" es exclusivo de otro cliente: quítalo o elige su cliente.`,
       missingPrice,
       belowMinimum,
+      customOverLimit,
       staffLimit !== null && lines.some((l) => (parseAmount(l.discountPercent) ?? 0) > staffLimit) && `El descuento máximo sin owner o admin es ${staffLimit}%.`,
     ],
     [
@@ -518,19 +544,30 @@ const QuoteForm = ({
           <section className="grid gap-2">
             <Label>Productos</Label>
             {/* En un presupuesto no se aparta inventario: sin stock. Precio de la lista en USD (o en Bs). */}
-            <ProductPicker variants={pricing.visible} priceMethodId={usdList?.id ?? vesList?.id} onAdd={addVariant} onCombo={setComboToPick} />
+            <ProductPicker variants={pricing.visible} priceMethodId={usdList?.id ?? vesList?.id} onAdd={addVariant} onCombo={(combo) => setComboDialog({ combo })} />
 
             {lines.length > 0 && (
               <ul className="divide-y rounded-lg border">
                 {lines.map((line) => {
                   const variant = variantById.get(line.variantId)
+                  const isCombo = Boolean(variant?.components)
+                  const isDetailedCombo = Boolean(line.components && line.components.length > 0)
                   const usdPrice = usdList ? variant?.pricesUsd[usdList.id] : undefined
                   const vesPrice = vesList ? variant?.pricesUsd[vesList.id] : undefined
                   return (
                     <li key={line.key} className="grid gap-2 p-3 motion-safe:animate-in motion-safe:fade-in motion-safe:slide-in-from-top-1 motion-safe:duration-200">
                       <div className="grid min-w-0 gap-0.5">
-                        <span className="text-sm font-medium">
-                          {variant?.productName ?? "Producto"} <span className="font-normal text-muted-foreground">· {variant?.variantLabel}</span>
+                        <span className="flex flex-wrap items-center gap-1.5 text-sm font-medium">
+                          <span>
+                            {variant?.productName ?? "Producto"}
+                            {!isCombo && variant?.variantLabel && (
+                              <>
+                                {" "}
+                                <span className="font-normal text-muted-foreground">· {variant.variantLabel}</span>
+                              </>
+                            )}
+                          </span>
+                          {isCombo && !isDetailedCombo && <StatusBadge tone="info">Sin detallar</StatusBadge>}
                         </span>
                         <span className="text-xs text-muted-foreground">
                           {[
@@ -568,7 +605,7 @@ const QuoteForm = ({
                         )}
                       </div>
                       <div className="flex flex-wrap items-center gap-2">
-                        {line.components ? (
+                        {isDetailedCombo ? (
                           <>
                             <StatusBadge tone="info">
                               {line.quantity} {line.quantity === 1 ? "combo" : "combos"}
@@ -576,6 +613,22 @@ const QuoteForm = ({
                             <Button type="button" variant="ghost" size="sm" onClick={() => setQuantity(line.key, 0)}>
                               <Trash2Icon aria-hidden />
                               Quitar
+                            </Button>
+                          </>
+                        ) : isCombo ? (
+                          <>
+                            <QuantityStepper removable value={line.quantity} onChange={(q) => setQuantity(line.key, q)} />
+                            <Button
+                              type="button"
+                              variant="outline"
+                              size="sm"
+                              onClick={() => variant && setComboDialog({ combo: variant, lineKey: line.key, initialQuantity: line.quantity, startDetailed: true })}
+                            >
+                              Detallar piezas
+                            </Button>
+                            <Button type="button" variant="outline" size="sm" onClick={() => setCustomizing(line.key)}>
+                              <PaletteIcon aria-hidden />
+                              Personalizar
                             </Button>
                           </>
                         ) : (
@@ -619,7 +672,18 @@ const QuoteForm = ({
               images={images}
               onChange={setImages}
               catalog={catalogImages}
-              productIds={[...new Set(lines.flatMap((l) => [variantById.get(l.variantId)?.productId ?? "", ...(l.components ?? []).map((c) => variantById.get(c.variantId)?.productId ?? "")]))]}
+              productIds={[
+                ...new Set(
+                  lines.flatMap((l) => {
+                    const v = variantById.get(l.variantId)
+                    return [
+                      v?.productId ?? "",
+                      ...(v?.components?.flatMap((s) => s.products.map((p) => p.productId)) ?? []),
+                      ...(l.components ?? []).map((c) => variantById.get(c.variantId)?.productId ?? ""),
+                    ]
+                  })
+                ),
+              ]}
               storageEnabled={storageEnabled}
             />
           </section>
@@ -795,48 +859,76 @@ const QuoteForm = ({
       />
 
       <ComboPickerDialog
-        combo={comboToPick}
+        combo={comboDialog?.combo ?? null}
         variants={pricing.visible}
         // En un presupuesto no se aparta inventario: no hay límite de piezas.
         available={() => Number.MAX_SAFE_INTEGER}
-        onCancel={() => setComboToPick(null)}
+        priceMethodId={usdList?.id ?? vesList?.id}
+        allowUndetailed
+        initialQuantity={comboDialog?.initialQuantity}
+        startDetailed={comboDialog?.startDetailed}
+        onCancel={() => setComboDialog(null)}
         onConfirm={(selection) => {
-          const combo = comboToPick
-          setComboToPick(null)
-          if (!combo) return
+          const dialog = comboDialog
+          setComboDialog(null)
+          if (!dialog) return
+          const components = selection.components.length > 0 ? selection.components.map((c) => ({ ...c, customizations: [] })) : undefined
+          if (dialog.lineKey) {
+            const existing = lines.find((l) => l.key === dialog.lineKey)
+            if (existing && existing.customizations.length > 0 && components) {
+              toast.info("Las personalizaciones del combo se quitaron: agrégalas ahora en cada pieza.")
+            }
+            setLines((prev) =>
+              prev.map((l) =>
+                l.key === dialog.lineKey
+                  ? { ...l, quantity: selection.quantity, components, customizations: components ? [] : l.customizations }
+                  : l
+              )
+            )
+            return
+          }
           setLines((prev) => [
             ...prev,
             {
               key: crypto.randomUUID(),
-              variantId: combo.id,
+              variantId: dialog.combo.id,
               quantity: selection.quantity,
               discountPercent: "",
-              components: selection.components.map((c) => ({ ...c, customizations: [] })),
+              components,
               customizations: [],
             },
           ])
         }}
       />
-      <CustomizationDialog
-        key={customizing ?? "none"}
-        open={Boolean(customizingLine)}
-        mode="quote"
-        lineLabel={
-          customizingPiece
-            ? `${customizingPiece.quantity} × ${customizingPieceVariant?.productName} · ${customizingPieceVariant?.variantLabel} (${customizingVariant?.productName})`
-            : customizingLine && customizingVariant
-              ? `${customizingLine.quantity} × ${customizingVariant.productName} · ${customizingVariant.variantLabel}`
-              : ""
-        }
-        lineQuantity={customizingPiece?.quantity ?? customizingLine?.quantity ?? 1}
-        types={customizationTypes}
-        storageEnabled={false}
-        onClose={() => setCustomizing(null)}
-        onSave={(c) => {
-          addCustomization(c)
-          setCustomizing(null)
-        }}
-      />
+      {(() => {
+        const isUndetailedCombo = Boolean(!customizingPiece && customizingLine && customizingVariant?.components)
+        const undetailedPieces = isUndetailedCombo ? customizingLine!.quantity * comboPieces(customizingVariant) : 1
+        return (
+          <CustomizationDialog
+            key={customizing ?? "none"}
+            open={Boolean(customizingLine)}
+            mode="quote"
+            lineLabel={
+              customizingPiece
+                ? `${customizingPiece.quantity} × ${customizingPieceVariant?.productName} · ${customizingPieceVariant?.variantLabel} (${customizingVariant?.productName})`
+                : customizingLine && customizingVariant
+                  ? isUndetailedCombo
+                    ? `${customizingLine.quantity} × ${customizingVariant.productName} (${undetailedPieces} piezas)`
+                    : `${customizingLine.quantity} × ${customizingVariant.productName} · ${customizingVariant.variantLabel}`
+                  : ""
+            }
+            lineQuantity={customizingPiece?.quantity ?? (isUndetailedCombo ? undetailedPieces : (customizingLine?.quantity ?? 1))}
+            defaultQuantity={isUndetailedCombo ? customizingLine!.quantity : undefined}
+            types={customizationTypes}
+            storageEnabled={false}
+            onClose={() => setCustomizing(null)}
+            onSave={(c) => {
+              addCustomization(c)
+              setCustomizing(null)
+            }}
+          />
+        )
+      })()}
     </div>
   )
 }

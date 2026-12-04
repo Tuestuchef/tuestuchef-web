@@ -54,7 +54,7 @@ export const QUOTES_CHAPTER: ManualChapter = {
           items: [
             { title: "Cliente", body: "Elige uno guardado o escribe solo el nombre (el resto es opcional). A un cliente bloqueado no se le hacen presupuestos." },
             { title: "Monedas y listas", body: "USD, Bs o ambas. Cada moneda sale de la **lista de precios** de un método de pago." },
-            { title: "Productos", body: "Con su color y talla, combos y personalización (nombre bordado, logos). En un combo, la pieza con recargo (talla o color) sale aparte como \"Recargo\" y cada pieza se personaliza aparte. La personalización se cobra o va **incluida** (sale como \"Incluida\", sin precio). Los nombres y el logo se piden después, en el pedido." },
+            { title: "Productos", body: "Con su color y talla, combos y personalización (nombre bordado, logos). Al agregar un combo eliges si detallar sus piezas ahora o cotizarlo sin detallar al precio base (puedes detallarlo después). En un combo detallado, la pieza con recargo (talla o color) sale aparte como \"Recargo\" y cada pieza se personaliza aparte; en uno sin detallar, la personalización va directo en el combo. La personalización se cobra o va **incluida** (sale como \"Incluida\", sin precio). Los nombres y el logo se piden después, en el pedido." },
             {
               title: "Imágenes (opcional)",
               body: "Hasta 12 fotos con su nombre (\"Filipina manga corta · Vinotinto\"): **Del catálogo** toma las fotos ya subidas de cada producto y color (primero las de los productos del presupuesto) y pone el nombre solo; **Subir foto** agrega cualquier imagen (un bordado, el logo del cliente, una muestra). Se ordenan con las flechas.",
@@ -104,7 +104,7 @@ export const QUOTES_CHAPTER: ManualChapter = {
           tone: "info",
           title: "¿Hay que cambiar uno ya enviado?",
           body:
-            "Usa **Nueva versión**: crea un borrador con el mismo número (TLT00042-v2) y el anterior queda como **reemplazado**, sin cambios. **Duplicar** crea un presupuesto nuevo, con número propio y precios de hoy.",
+            "Usa **Nueva versión**: crea un borrador con el mismo número (TLT00042-v2) y el anterior queda como **reemplazado**, sin cambios (sirve en enviados, aceptados aún no convertidos, rechazados y vencidos). **Duplicar** crea un presupuesto nuevo, con número propio y precios de hoy.",
         },
       ],
     },
@@ -164,7 +164,7 @@ export const QUOTES_CHAPTER: ManualChapter = {
             { title: "Márcalo aceptado", body: "Cuando el cliente confirma, toca **Aceptado** en el presupuesto." },
             {
               title: "Convertir en pedido",
-              body: "Copia el cliente, las líneas, los combos, la personalización y **los precios del presupuesto**, aunque la lista haya cambiado después. Si el presupuesto lleva IVA, el pedido también.",
+              body: "Copia el cliente, las líneas, los combos, la personalización y **los precios del presupuesto**, aunque la lista haya cambiado después. Si el presupuesto tiene combos sin detallar, primero crea una **Nueva versión** para definir tallas, colores y posibles recargos. Si el presupuesto lleva IVA, el pedido también.",
             },
             {
               title: "Completa lo que falta",

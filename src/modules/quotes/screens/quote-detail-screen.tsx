@@ -36,7 +36,8 @@ const QuoteDetailScreen = async ({ user, id }: { user: SessionUser; id: string }
   const shared = quote.status !== "draft" && quote.status !== "discarded"
   const [link, views] = shared ? await Promise.all([getQuoteLink(quote.id), getQuoteLinkViews(quote.id)]) : [null, null]
   const convertible = quote.effectiveStatus === "accepted" && !quote.orderSaleId && !quote.supersededBy
-  const [types, orderSettings] = convertible ? await Promise.all([listCustomizationTypes(), getOrderSettings()]) : [[], null]
+  const hasUndetailedCombo = quote.items.some((item) => item.kind === "combo" && !quote.items.some((c) => c.parentId === item.id))
+  const [types, orderSettings] = convertible && !hasUndetailedCombo ? await Promise.all([listCustomizationTypes(), getOrderSettings()]) : [[], null]
   const typeById = new Map(types.map((t) => [t.id, t]))
   const today = toCaracasDate()
 
@@ -80,7 +81,12 @@ const QuoteDetailScreen = async ({ user, id }: { user: SessionUser; id: string }
           </Link>
         </StatusAlert>
       )}
-      {convertible && orderSettings && (
+      {convertible && hasUndetailedCombo && (
+        <StatusAlert tone="warning" title="Falta detallar los combos para convertirlo en pedido">
+          Crea una nueva versión para elegir las tallas y colores de cada pieza (y sus recargos si aplican) antes de convertirlo en pedido.
+        </StatusAlert>
+      )}
+      {convertible && !hasUndetailedCombo && orderSettings && (
         <QuoteConvertDialog
           quoteId={quote.id}
           code={quote.code}
@@ -109,6 +115,7 @@ const QuoteDetailScreen = async ({ user, id }: { user: SessionUser; id: string }
         code={quote.code}
         status={quote.effectiveStatus}
         isLatest={!quote.supersededBy}
+        converted={Boolean(quote.orderSaleId)}
         delivery={{ defaultEmail: quote.customer.email, defaultPhone: quote.customer.phone, emailConfigured: isQuoteEmailConfigured() }}
       />
 
