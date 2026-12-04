@@ -70,7 +70,7 @@ const ComboPickerDialog = ({
       if (!open) onCancel()
     }}
   >
-    <DialogContent className="max-h-[90svh] overflow-y-auto">
+    <DialogContent className="max-h-[90svh] overflow-y-auto sm:max-w-lg">
       {combo && (
         <ComboPickerBody
           key={`${combo.id}-${initialQuantity ?? 1}-${startDetailed ? "d" : "p"}`}
@@ -164,12 +164,12 @@ const ComboPickerBody = ({
   if (!detailed) {
     return (
       <>
-        <DialogHeader>
+        <DialogHeader className="min-w-0 pr-8">
           <DialogTitle>{combo.productName}</DialogTitle>
           <DialogDescription>Elige cuántos combos cotizar y si quieres especificar los detalles de sus piezas ahora.</DialogDescription>
         </DialogHeader>
 
-        <div className="grid gap-3">
+        <div className="grid min-w-0 gap-3">
           <div className="flex items-center justify-between gap-3 rounded-lg border p-3">
             <span className="text-sm font-medium">Cantidad de combos</span>
             <QuantityStepper value={quantity} onChange={setQuantity} label="combos" />
@@ -195,7 +195,7 @@ const ComboPickerBody = ({
           </div>
         </div>
 
-        <DialogFooter className="gap-2">
+        <DialogFooter className="gap-2 sm:flex-wrap">
           <Button type="button" variant="outline" className="h-11 md:h-9" onClick={() => setDetailed(true)}>
             Sí, detallar piezas
           </Button>
@@ -210,7 +210,7 @@ const ComboPickerBody = ({
 
   return (
     <>
-      <DialogHeader>
+      <DialogHeader className="min-w-0 pr-8">
         <DialogTitle>{combo.productName}</DialogTitle>
         <DialogDescription>
           {allowUndetailed
@@ -224,7 +224,7 @@ const ComboPickerBody = ({
         <QuantityStepper value={quantity} onChange={setQuantity} label="combos" />
       </div>
 
-      <div className="grid gap-4">
+      <div className="grid min-w-0 gap-4">
         {groups.map(({ component, required, rows, single, chosen, products, shownId, genders, genderId, complete, short }) => (
           <section key={component.id} className="grid gap-2">
             <div className="flex items-center justify-between gap-2">
@@ -293,7 +293,7 @@ const ComboPickerBody = ({
         ))}
       </div>
 
-      <DialogFooter className="gap-2">
+      <DialogFooter className="gap-2 sm:flex-wrap">
         {allowUndetailed && !startDetailed && (
           <Button type="button" variant="outline" className="h-11 md:h-9" onClick={() => setDetailed(false)}>
             Sin detallar
