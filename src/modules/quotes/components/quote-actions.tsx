@@ -77,12 +77,13 @@ type QuoteActionsProps = {
   code: string
   status: QuoteStatus
   isLatest: boolean
+  converted?: boolean
   delivery: { defaultEmail: string | null; defaultPhone: string | null; emailConfigured: boolean }
 }
 
 // Acciones según el estado: un borrador se edita, envía o descarta; un enviado se acepta,
 // rechaza o se cambia con una versión nueva; cualquiera se duplica.
-const QuoteActions = ({ id, code, status, isLatest, delivery }: QuoteActionsProps) => {
+const QuoteActions = ({ id, code, status, isLatest, converted, delivery }: QuoteActionsProps) => {
   const router = useRouter()
   const [pending, startTransition] = useTransition()
 
@@ -162,7 +163,7 @@ const QuoteActions = ({ id, code, status, isLatest, delivery }: QuoteActionsProp
 
       {isLatest && ["sent", "accepted", "rejected"].includes(status) && <QuoteSendDialog id={id} code={code} mode="resend" {...delivery} />}
 
-      {isLatest && ["sent", "rejected", "expired"].includes(status) && (
+      {isLatest && !converted && ["sent", "accepted", "rejected", "expired"].includes(status) && (
         <Button variant="outline" className={button} disabled={pending} onClick={() => run(() => newQuoteVersionAction(id), ROUTES.EDIT_QUOTE)}>
           <FilePlus2Icon aria-hidden />
           Nueva versión

@@ -41,6 +41,8 @@ type CustomizationDialogProps = {
   open: boolean
   lineLabel: string
   lineQuantity: number
+  // Cantidad inicial sugerida (p. ej. la cantidad de combos en un combo sin detallar).
+  defaultQuantity?: number
   types: CustomizationType[]
   storageEnabled: boolean
   // En un presupuesto, los nombres y el logo se piden después, en el pedido. En una venta rápida no
@@ -51,14 +53,15 @@ type CustomizationDialogProps = {
 }
 
 // Agregar una personalización a una línea: tipo, piezas, texto o nombres, logo y medida.
-const CustomizationDialog = ({ open, lineLabel, lineQuantity, types, storageEnabled, mode = "order", onClose, onSave }: CustomizationDialogProps) => {
+const CustomizationDialog = ({ open, lineLabel, lineQuantity, defaultQuantity, types, storageEnabled, mode = "order", onClose, onSave }: CustomizationDialogProps) => {
   const isQuote = mode === "quote"
   const isSale = mode === "sale"
   // Se puede anotar como incluida aunque el tipo no tenga precio.
   const usable = types
+  const initialQty = String(defaultQuantity ?? lineQuantity)
   const [typeId, setTypeId] = useState(usable[0]?.id ?? "")
   const [charged, setCharged] = useState(true)
-  const [quantity, setQuantity] = useState(String(lineQuantity))
+  const [quantity, setQuantity] = useState(initialQty)
   const [text, setText] = useState("")
   const [names, setNames] = useState("")
   const [logoPath, setLogoPath] = useState<string | null>(null)
@@ -75,7 +78,7 @@ const CustomizationDialog = ({ open, lineLabel, lineQuantity, types, storageEnab
     .filter(Boolean)
 
   const reset = () => {
-    setQuantity(String(lineQuantity))
+    setQuantity(initialQty)
     setCharged(true)
     setText("")
     setNames("")

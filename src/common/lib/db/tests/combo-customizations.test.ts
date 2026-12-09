@@ -195,3 +195,112 @@ describe("personalizar las piezas de un combo", () => {
     expect(await total(sale)).toBe(Number(q.usd_total))
   })
 })
+
+describe("combos sin detallar en presupuestos", () => {
+  const quoteDraft = (items: object[], id: string | null = null) =>
+    one(
+      staff<{ id: string }>("select public.save_quote_draft($1, $2::jsonb) as id", [
+        id,
+        JSON.stringify({
+          customer: { name: "Restaurante Sol" },
+          currencies: "usd",
+          usd_price_method_id: ids.cash,
+          items,
+        }),
+      ])
+    ).then((r) => r.id)
+
+  it("cotiza un combo sin detallar, cuenta sus piezas al mayor y permite personalizarlo", async () => {
+    await owner("insert into public.volume_discount_tiers (scope, min_quantity, percent) values ('products', 40, 10)")
+
+    // 2 combos de 20 piezas c/u = 40 piezas → 10% al mayor; 10 bordados cobrados + 10 logos incluidos.
+    const quoteId = await quoteDraft([
+      {
+        variant_id: ids.comboV,
+        quantity: 2,
+        components: [],
+        customizations: [
+          custom({ type: "embroidered_name", quantity: 10 }),
+          custom({ type: "pocket_logo", quantity: 10, charged: false }),
+        ],
+      },
+    ])
+
+    const q = await one(
+      owner<{ pieces: string; volume_discount_percent: string; usd_subtotal: string; usd_volume_discount: string; usd_total: string }>(
+        "select pieces, volume_discount_percent, usd_subtotal, usd_volume_discount, usd_total from public.quotes where id = $1",
+        [quoteId]
+      )
+    )
+    expect(Number(q.pieces)).toBe(40)
+    expect(Number(q.volume_discount_percent)).toBe(10)
+    const expCustom = await namesTotal()
+    // 2 × 100 = 200 productos (−10% al mayor = 180) + personalización cobrada.
+    expect(Number(q.usd_subtotal)).toBe(200 + expCustom)
+    expect(Number(q.usd_volume_discount)).toBe(20)
+    expect(Number(q.usd_total)).toBe(180 + expCustom)
+
+    const items = (await owner<{ kind: string }>("select kind from public.quote_items where quote_id = $1", [quoteId])).rows
+    expect(items).toEqual([{ kind: "combo" }])
+
+    // Más piezas que las del combo (40) no pasan; componentes parciales tampoco.
+    await expect(
+      quoteDraft([{ variant_id: ids.comboV, quantity: 2, customizations: [custom({ type: "embroidered_name", quantity: 41 })] }])
+    ).rejects.toThrow(/entre 1 y las piezas/)
+    await expect(
+      quoteDraft([{ variant_id: ids.comboV, quantity: 1, components: [{ variant_id: ids.apron, quantity: 10 }] }])
+    ).rejects.toThrow(/lleva 10 de/)
+    await expect(
+      quoteDraft([promo({ customizations: [custom({ type: "embroidered_name", quantity: 1 })] })])
+    ).rejects.toThrow(/cada una de sus piezas/)
+
+    // Duplicar conserva el combo sin detallar y su personalización.
+    const dup = (await one(staff<{ id: string }>("select public.duplicate_quote($1) as id", [quoteId]))).id
+    expect((await owner("select id from public.quote_items where quote_id = $1", [dup])).rows).toHaveLength(1)
+    expect(
+      (await owner("select qc.id from public.quote_item_customizations qc join public.quote_items qi on qi.id = qc.quote_item_id where qi.quote_id = $1", [dup])).rows
+    ).toHaveLength(2)
+  })
+
+  it("bloquea convertir a pedido si falta detallar combos y permite nueva versión desde aceptado", async () => {
+    const v1 = await quoteDraft([{ variant_id: ids.comboV, quantity: 1, customizations: [custom({ type: "embroidered_name", quantity: 10 })] }])
+    await staff("select public.send_quote($1)", [v1])
+    await staff("select public.mark_quote($1, 'accepted')", [v1])
+
+    // No se puede convertir directo sin detallar las piezas.
+    await expect(
+      staff("select public.convert_quote_to_order($1, $2, 'usd', 'produce_all')", [v1, ids.customer])
+    ).rejects.toThrow(/combos sin detallar/)
+
+    // Se crea -v2 desde el aceptado: v1 queda reemplazada e inmutable, y v2 hereda el combo sin detallar.
+    const v2 = (await one(staff<{ id: string }>("select public.new_quote_version($1) as id", [v1]))).id
+    const oldRow = await one(owner<{ status: string; superseded_by: string }>("select status, superseded_by from public.quotes where id = $1", [v1]))
+    expect(oldRow).toEqual({ status: "superseded", superseded_by: v2 })
+    await expect(quoteDraft([{ variant_id: ids.comboV, quantity: 1 }], v1)).rejects.toThrow(/ya no es un borrador/)
+
+    // En v2 se detallan las piezas y ahora sí se convierte en pedido.
+    await quoteDraft([promo({}, [], [{ type: "embroidered_name" }])], v2)
+    await staff("select public.send_quote($1)", [v2])
+    await staff("select public.mark_quote($1, 'accepted')", [v2])
+    const qcId = (
+      await one(
+        owner<{ id: string }>(
+          "select qc.id from public.quote_item_customizations qc join public.quote_items qi on qi.id = qc.quote_item_id where qi.quote_id = $1",
+          [v2]
+        )
+      )
+    ).id
+    const saleId = (
+      await one(
+        staff<{ id: string }>(
+          "select public.convert_quote_to_order($1, $2, 'usd', 'produce_all', null, 'whatsapp', 'pickup', null, $3::jsonb) as id",
+          [v2, ids.customer, JSON.stringify({ [qcId]: { names: NAMES } })]
+        )
+      )
+    ).id
+    expect(saleId).toBeTruthy()
+
+    // Ya convertido, no se puede sacar otra versión.
+    await expect(staff("select public.new_quote_version($1)", [v2])).rejects.toThrow(/ya se convirtió en pedido/)
+  })
+})

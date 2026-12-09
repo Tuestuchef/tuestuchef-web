@@ -131,4 +131,22 @@ describe("PDF del presupuesto", () => {
     const pdf = await render(quote({ currencies: "usd", groupBySize: false, items: many }), false)
     expect(pdf.subarray(0, 5).toString()).toBe("%PDF-")
   })
+
+  it("se genera con un combo sin detallar y personalización en el combo", async () => {
+    const combo = item({
+      kind: "combo",
+      productName: "Combo Chef",
+      colorName: null,
+      sizeName: null,
+      sizeSort: null,
+      quantity: 50,
+      usdUnitPrice: 60,
+      usdLineTotal: 3000,
+      customizations: [
+        { id: "c1", typeId: "t", typeName: "Logo de pecho", quantity: 50, sizeCm: null, position: "Pecho", text: null, note: null, unitPriceUsd: 6, discountPercent: 0, lineTotalUsd: 300, charged: true },
+      ],
+    })
+    const pdf = await render(quote({ currencies: "usd", groupBySize: false, items: [combo] }), false)
+    expect(pdf.subarray(0, 5).toString()).toBe("%PDF-")
+  })
 })
